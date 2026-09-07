@@ -1079,7 +1079,24 @@ function toC(temp, units) {
   return units === "imperial" ? (temp - 32) * 5/9 : temp;
 }
 
-function TempChart({ points, units, secondary = null, height = 170, colWidth = 64, padTop = 32, padBottom = 56, onPointClick = null, selectedIdx = null }) {
+function TempChart({ points, units, secondary = null, height = 170, colWidth = 64, fillWidth = false, padTop = 32, padBottom = 56, onPointClick = null, selectedIdx = null }) {
+  const svgRef = useRef(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const pointCount = points?.length || 0;
+
+  useEffect(() => {
+    const container = svgRef.current?.parentElement;
+    if (!fillWidth || !container) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setContainerWidth(entry.contentRect.width);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [fillWidth, pointCount]);
+
+  // Expand the columns to fill wide cards without stretching text or icons.
+  // Keep the minimum column width so narrow screens can still scroll.
+  if (fillWidth && pointCount) colWidth = Math.max(colWidth, containerWidth / pointCount);
   if (!points?.length) return null;
   const W = points.length * colWidth;
   const H = height;
@@ -1105,7 +1122,7 @@ function TempChart({ points, units, secondary = null, height = 170, colWidth = 6
   const secPath = secPts ? smoothPath(secPts) : null;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ display: "block" }}>
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ display: "block" }}>
       {/* "Now" / today highlight column. When selectedIdx is provided, the
            selection takes over the highlight from p.highlight. */}
       {points.map((p, i) => {
@@ -1482,6 +1499,7 @@ function DailyList({ data, units, selectedIdx, onSelect }) {
           units={units}
           height={242}
           colWidth={72}
+          fillWidth
           padTop={36}
           padBottom={82}
           selectedIdx={selectedIdx}
