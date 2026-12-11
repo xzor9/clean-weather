@@ -865,15 +865,17 @@ function fmtTime(iso, lang) {
   const h = p.hh % 12 || 12;
   return `${h}:${String(p.mm).padStart(2, "0")} ${p.hh < 12 ? "AM" : "PM"}`;
 }
-function fmtPrecip(mm, units) {
-  const unit = units === "imperial" ? "in" : "mm";
+function fmtPrecip(mm, units, lang = "en") {
+  const inches = units === "imperial";
+  const unit = inches ? lang === "fr" ? "po" : "in" : "mm";
   if (mm == null || mm < 0.05) return `0 ${unit}`;
-  if (units === "imperial") {
-    const inches = convertPrecip(mm, units);
-    return inches < 0.1 ? `${inches.toFixed(2)} in` : `${inches.toFixed(1)} in`;
-  }
-  if (mm < 1) return `${mm.toFixed(1)} mm`;
-  return `${Math.round(mm)} mm`;
+  const amount = convertPrecip(mm, units);
+  const digits = inches ? amount < 0.1 ? 2 : 1 : mm < 1 ? 1 : 0;
+  const value = Math.max(amount, inches ? 0.01 : 0).toLocaleString(localeFor(lang), {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  });
+  return `${inches && amount < 0.01 ? "<" : ""}${value} ${unit}`;
 }
 function fmtSnow(cm, units, lang) {
   if (!Number.isFinite(cm) || cm <= 0) return null;
@@ -899,13 +901,13 @@ function freezingForecast({
   const i = hourly.time.findIndex((time, i) => time.startsWith(day) && time > current.time && freezing(hourly.weather_code[i]));
   return i < 0 ? null : [wxLabel(hourly.weather_code[i], lang), fmtHour(hourly.time[i], lang)];
 }
-function precipitationSublabels(probability, mm, units, snow) {
+function precipitationSublabels(probability, mm, units, snow, lang) {
   if (snow) {
     return [Number.isFinite(probability) ? `${Math.round(probability)}%` : null, `❄︎ ${snow}`].filter(Boolean);
   }
   const hasAmount = Number.isFinite(mm) && mm >= 0.05;
   const hasChance = Number.isFinite(probability) && (probability >= 30 || hasAmount);
-  return [hasChance ? `${Math.round(probability)}%` : null, hasAmount ? fmtPrecip(mm, units) : null].filter(Boolean);
+  return [hasChance ? `${Math.round(probability)}%` : null, hasAmount ? fmtPrecip(mm, units, lang) : null].filter(Boolean);
 }
 function compassDir(deg, lang) {
   if (deg == null) return "—";
@@ -1614,7 +1616,7 @@ function hourlyPoints({
       label: now ? tr(lang, "now") : fmtHour(time, lang),
       condition: wxLabel(code, lang),
       // Hourly totals refer to a different interval than the current observation.
-      sublabels: now ? [] : precipitationSublabels(hourly.precipitation_probability?.[idx], hourly.precipitation?.[idx], units, snow),
+      sublabels: now ? [] : precipitationSublabels(hourly.precipitation_probability?.[idx], hourly.precipitation?.[idx], units, snow, lang),
       sublabelColor: snow ? "#a5f3fc" : "#7dd3fc",
       icon: weatherIcon(code, isDay),
       iconColor: weatherIconColor(code, isDay),
@@ -1671,9 +1673,19 @@ function HourlyStrip({
     target: "_blank",
     rel: "noopener noreferrer",
     href: lang === "fr" ? "https://meteo.gc.ca/index_f.html?layers=radar" : "https://weather.gc.ca/index_e.html?layers=radar"
-  }, i18n("radar"), " ", /*#__PURE__*/React.createElement("span", {
-    "aria-hidden": "true"
-  }, "\u2197"))), /*#__PURE__*/React.createElement("div", {
+  }, i18n("radar"), /*#__PURE__*/React.createElement("svg", {
+    "aria-hidden": "true",
+    viewBox: "0 0 16 16",
+    width: "14",
+    height: "14",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: "1.5",
+    strokeLinecap: "round",
+    strokeLinejoin: "round"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M4 12 12 4M4 4h8v8"
+  })))), /*#__PURE__*/React.createElement("div", {
     ref: chartRef,
     className: "glass chart-shell overflow-x-auto no-scrollbar"
   }, /*#__PURE__*/React.createElement(TempChart, {
@@ -1806,7 +1818,7 @@ function DailyDetail({
     icon: "drop",
     label: t("precipitation"),
     value: pop != null ? `${pop}%` : "—",
-    sub: precip != null ? `${fmtPrecip(precip, units)} ${t(snow ? "waterEquivalent" : "expected")}` : null
+    sub: precip != null ? `${fmtPrecip(precip, units, t.lang)} ${t(snow ? "waterEquivalent" : "expected")}` : null
   }), /*#__PURE__*/React.createElement(DetailRow, {
     icon: "wind",
     label: t("wind"),
@@ -1850,7 +1862,7 @@ function DailyList({
     icon: wxInfo(daily.weather_code[i]).icon,
     iconColor: weatherIconColor(daily.weather_code[i]),
     highlight: i === 0,
-    sublabels: precipitationSublabels((daily.precipitation_probability_max || [])[i], daily.precipitation_sum?.[i], units, fmtSnow(daily.snowfall_sum?.[i], units, t.lang)),
+    sublabels: precipitationSublabels((daily.precipitation_probability_max || [])[i], daily.precipitation_sum?.[i], units, fmtSnow(daily.snowfall_sum?.[i], units, t.lang), t.lang),
     sublabelColor: "#7dd3fc"
   }));
   const lows = daily.time.map((d, i) => ({

@@ -63,6 +63,12 @@ test("snow and liquid precipitation use separate amounts and units", () => {
   assert.equal(app.precipitationSublabels(60, 2, "metric").join(" "), "60% 2 mm");
 });
 
+test("French precipitation uses the same local units as snowfall", () => {
+  assert.equal(app.fmtPrecip(3, "imperial", "fr"), "0,1 po");
+  assert.equal(app.fmtPrecip(0.1, "imperial", "en"), "<0.01 in");
+  assert.equal(app.precipitationSublabels(50, 0.3, "metric", null, "fr").join(" "), "50% 0,3 mm");
+});
+
 test("failed alert refreshes keep only this place's unexpired alerts", () => {
   const expired = { properties: { expiration_datetime: "2026-12-11T18:00:00Z" } };
   const active = { properties: { event_end_datetime: "2026-12-12T12:00:00Z" } };
