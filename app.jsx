@@ -1,3 +1,4 @@
+/** @jsxRuntime classic */
 /* ---------------------------------------------------------------------------
    Clean Weather — a minimalist weather app
    A small React app that fetches weather from Open-Meteo and renders it with
@@ -69,8 +70,8 @@ async function fetchForecast(lat, lon, signal) {
     latitude: lat,
     longitude: lon,
     current: "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,uv_index",
-    hourly: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m,uv_index,is_day",
-    daily:  "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant",
+    hourly: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,snowfall,wind_speed_10m,uv_index,is_day",
+    daily:  "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant",
     timezone: "auto",
     forecast_days: 8,
   });
@@ -111,8 +112,9 @@ async function fetchCanadianAlerts(lat, lon, signal) {
     timeoutMs: 8000,
     errorMessage: "Alert fetch failed",
   });
+  if (!Array.isArray(j?.features)) throw new Error("Invalid alert response");
   const unique = new Map();
-  for (const feature of j.features || []) {
+  for (const feature of j.features) {
     const p = feature.properties || {};
     const key = p.id || p.feature_id || `${p.alert_code}-${p.publication_datetime}`;
     if (!unique.has(key)) unique.set(key, feature);
@@ -120,18 +122,19 @@ async function fetchCanadianAlerts(lat, lon, signal) {
   return [...unique.values()];
 }
 
-async function fetchWeatherBundle(lat, lon, signal) {
-  const [forecast, allergies] = await Promise.all([
-    fetchForecast(lat, lon, signal),
-    fetchAllergies(lat, lon, signal).catch(error => {
-      if (error.name === "AbortError") throw error;
-      return null;
-    }),
-  ]);
-  return { ...forecast, allergies };
+// A failed update must never turn into an apparent all-clear.
+function failedAlertUpdate(previous, key) {
+  return { key, failed: true, items: previous?.key === key ? previous.items : [] };
 }
 
-// Convert Celsius → Fahrenheit (gradient thresholds are calibrated in °F; data is always metric)
+function activeAlerts(items, now) {
+  return items.filter(({ properties: p }) => {
+    const end = Date.parse(p?.expiration_datetime || p?.event_end_datetime);
+    return !Number.isFinite(end) || end > now;
+  });
+}
+
+// Gradient thresholds are calibrated in °F.
 function toF(tempC) {
   return (tempC * 9/5) + 32;
 }
@@ -231,6 +234,11 @@ const STRINGS = {
     geolocationUnavailable: "Geolocation not available",
     currentLocation: "Current location",
     officialAlerts: "Official weather alerts",
+    alertsUnavailable: "Canadian alerts unavailable.",
+    alertsStale: "Couldn’t refresh Canadian alerts. Showing earlier alerts.",
+    snowTotal: "Snowfall",
+    waterEquivalent: "water equivalent",
+    radar: "Weather radar",
     issuedByEccc: "Environment and Climate Change Canada",
     alertUntil: "Until",
     dataCredit: "Data by Open-Meteo · Pollen by CAMS · Refreshed",
@@ -281,6 +289,11 @@ const STRINGS = {
     geolocationUnavailable: "Géolocalisation non disponible",
     currentLocation: "Position actuelle",
     officialAlerts: "Alertes météo officielles",
+    alertsUnavailable: "Alertes canadiennes indisponibles.",
+    alertsStale: "Mise à jour impossible. Les alertes affichées datent du dernier relevé.",
+    snowTotal: "Neige prévue",
+    waterEquivalent: "en équivalent d’eau",
+    radar: "Radar météo",
     issuedByEccc: "Environnement et Changement climatique Canada",
     alertUntil: "Jusqu'au",
     dataCredit: "Données par Open-Meteo · Pollen par CAMS · Actualisé",
@@ -398,6 +411,7 @@ function weatherIcon(code, isDay = true) {
 // Keep weather states recognizable at a glance, even before reading the label.
 // These bright tones are chosen to remain clear against the app's dark gradients.
 function weatherIconColor(code, isDay = true) {
+  if (wxInfo(code).icon === "sleet") return "#fcd583";
   const group = wxInfo(code).group;
   if (!isDay && group === "clear") return "#c4b5fd"; // moonlit lavender
   if (!isDay && group === "partly") return "#c4b5fd"; // moon behind cloud
@@ -640,7 +654,30 @@ function fmtPrecip(mm, units) {
   return `${Math.round(mm)} mm`;
 }
 
-function precipitationSublabels(probability, mm, units) {
+function fmtSnow(cm, units, lang) {
+  if (!Number.isFinite(cm) || cm <= 0) return null;
+  const inches = units === "imperial";
+  const amount = inches ? cm / 2.54 : cm;
+  const value = Math.max(0.1, amount).toLocaleString(localeFor(lang), { maximumFractionDigits: 1 });
+  return `${amount < 0.1 ? "<" : ""}${value} ${inches ? (lang === "fr" ? "po" : "in") : "cm"}`;
+}
+
+// Only use explicit freezing rain/drizzle codes. Skip elapsed hours for today.
+function freezingForecast({ daily, hourly, current }, idx, lang) {
+  const day = daily.time[idx];
+  const freezing = code => [56, 57, 66, 67].includes(code);
+  if (idx === 0 && freezing(current.weather_code)) {
+    return [wxLabel(current.weather_code, lang), tr(lang, "now")];
+  }
+  const i = hourly.time.findIndex((time, i) =>
+    time.startsWith(day) && time > current.time && freezing(hourly.weather_code[i]));
+  return i < 0 ? null : [wxLabel(hourly.weather_code[i], lang), fmtHour(hourly.time[i], lang)];
+}
+
+function precipitationSublabels(probability, mm, units, snow) {
+  if (snow) {
+    return [Number.isFinite(probability) ? `${Math.round(probability)}%` : null, `❄︎ ${snow}`].filter(Boolean);
+  }
   const hasAmount = Number.isFinite(mm) && mm >= 0.05;
   const hasChance = Number.isFinite(probability) && (probability >= 30 || hasAmount);
   return [
@@ -893,9 +930,11 @@ function TopBar({
 
 const ALERT_RANK = { red: 3, orange: 2, yellow: 1 };
 
-function AlertBanner({ alerts }) {
+function AlertBanner({ state, onRetry }) {
   const t = useT();
-  if (!alerts?.length) return null;
+  if (!state) return null;
+  const alerts = activeAlerts(state.items, Date.now());
+  if (!alerts.length && !state.failed) return null;
   const sorted = [...alerts].sort((a, b) => {
     const colourA = (a.properties?.risk_colour_en || "").toLowerCase();
     const colourB = (b.properties?.risk_colour_en || "").toLowerCase();
@@ -904,6 +943,14 @@ function AlertBanner({ alerts }) {
 
   return (
     <aside className="mx-4 sm:mx-6 lg:mx-auto lg:max-w-6xl mt-2 space-y-2 fade-in" aria-label={t("officialAlerts")}>
+      {state.failed && (
+        <div role="status" className="glass rounded-2xl flex items-center justify-between gap-3 px-4 py-2 text-sm">
+          <span>{t(alerts.length ? "alertsStale" : "alertsUnavailable")}</span>
+          <button type="button" onClick={onRetry} className="min-h-10 px-2 font-medium underline shrink-0">
+            {t("retry")}
+          </button>
+        </div>
+      )}
       {sorted.map((feature, idx) => {
         const p = feature.properties || {};
         const colour = (p.risk_colour_en || "yellow").toLowerCase();
@@ -1079,6 +1126,13 @@ function toC(temp, units) {
   return units === "imperial" ? (temp - 32) * 5/9 : temp;
 }
 
+function pointLabel(point, low) {
+  const temperatures = low
+    ? `${round(point.temp)}° / ${round(low.temp)}°`
+    : `${round(point.temp)}°`;
+  return [point.label, point.condition, temperatures, ...point.sublabels].join(", ");
+}
+
 function TempChart({ points, units, secondary = null, height = 170, colWidth = 64, fillWidth = false, padTop = 32, padBottom = 56, onPointClick = null, selectedIdx = null }) {
   const svgRef = useRef(null);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -1249,16 +1303,54 @@ function TempChart({ points, units, secondary = null, height = 170, colWidth = 6
           height={H}
           fill="transparent"
           style={{ cursor: "pointer" }}
+          role="button"
+          tabIndex={0}
+          aria-label={pointLabel(p, secondary?.[i])}
+          aria-pressed={selectedIdx == null ? !!p.highlight : selectedIdx === i}
           onClick={() => onPointClick(i)}
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onPointClick(i);
+            }
+          }}
         >
-          <title>{`${p.label}: ${Math.round(p.temp)}°`}</title>
+          <title>{pointLabel(p, secondary?.[i])}</title>
         </rect>
       ))}
     </svg>
   );
 }
 
-function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx }) {
+function nextHourSelection(day, previous, index) {
+  if (day === 0 && index === 0) return null;
+  return previous === index ? null : index;
+}
+
+function hourlyPoints({ hourly, current }, startIdx, isToday, units, lang) {
+  return hourly.time.slice(startIdx, startIdx + 24).map((time, i) => {
+    const now = isToday && i === 0;
+    const idx = startIdx + i;
+    const code = now ? current.weather_code : hourly.weather_code[idx];
+    const isDay = now ? current.is_day : hourly.is_day?.[idx] ?? 1;
+    const snow = fmtSnow(hourly.snowfall?.[idx], units, lang);
+    return {
+      temp: convertTemp(now ? current.temperature_2m : hourly.temperature_2m[idx], units),
+      label: now ? tr(lang, "now") : fmtHour(time, lang),
+      condition: wxLabel(code, lang),
+      // Hourly totals refer to a different interval than the current observation.
+      sublabels: now ? [] : precipitationSublabels(
+        hourly.precipitation_probability?.[idx], hourly.precipitation?.[idx], units, snow
+      ),
+      sublabelColor: snow ? "#a5f3fc" : "#7dd3fc",
+      icon: weatherIcon(code, isDay),
+      iconColor: weatherIconColor(code, isDay),
+      highlight: now,
+    };
+  });
+}
+
+function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx, startIdx, canadian }) {
   const i18n = useT();
   const lang = i18n.lang;
   const sectionRef = useRef(null);
@@ -1266,7 +1358,8 @@ function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx }) {
 
   useEffect(() => {
     if (selectedDayIdx && sectionRef.current) {
-      sectionRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      sectionRef.current.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "nearest" });
     }
   }, [selectedDayIdx]);
 
@@ -1277,52 +1370,26 @@ function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx }) {
   }, [selectedDayIdx]);
 
   if (!data) return null;
-  const { hourly, current, daily } = data;
+  const { daily } = data;
   const isToday = !selectedDayIdx;
-
-  // For today start at the current hour; for a future day start at midnight of that day.
-  let startIdx;
-  if (isToday) {
-    const hourPrefix = (current.time || "").slice(0, 13);
-    startIdx = hourly.time.findIndex(t => t.startsWith(hourPrefix));
-    if (startIdx < 0) startIdx = 0;
-  } else {
-    const dayStr = daily.time[selectedDayIdx];
-    startIdx = hourly.time.findIndex(t => t.startsWith(dayStr));
-    if (startIdx < 0) startIdx = 0;
-  }
-
-  const slice = (arr) => arr.slice(startIdx, startIdx + 24);
-  const times  = slice(hourly.time);
-  const temps  = slice(hourly.temperature_2m);
-  const codes  = slice(hourly.weather_code);
-  const isDay  = slice(hourly.is_day || []);
-  const pop    = slice(hourly.precipitation_probability || []);
-  const precip = slice(hourly.precipitation || []);
-
-  const points = times.map((t, i) => {
-    const precipMm = precip[i];
-    return {
-      temp: convertTemp(temps[i], units),
-      label: isToday && i === 0 ? i18n("now") : fmtHour(t, lang),
-      sublabels: precipitationSublabels(pop[i], precipMm, units),
-      sublabelColor: "#7dd3fc",
-      icon: weatherIcon(codes[i], isDay[i] ?? 1),
-      iconColor: weatherIconColor(codes[i], isDay[i] ?? 1),
-      highlight: isToday && i === 0,
-    };
-  });
-
+  const points = hourlyPoints(data, startIdx, isToday, units, lang);
   const dayLabel = !isToday ? fmtDay(daily.time[selectedDayIdx], selectedDayIdx, lang) : null;
 
   return (
     <section ref={sectionRef} className="forecast-section">
-      <div className="section-title">
-        {i18n("hourlyForecast")}
-        {dayLabel
-          ? <span className="ml-2 normal-case tracking-normal opacity-60">— {dayLabel}</span>
-          : <span className="ml-2 normal-case tracking-normal opacity-60">{i18n("tapToPreview")}</span>
-        }
+      <div className="hourly-heading">
+        <div className="section-title">
+          {i18n("hourlyForecast")}
+          <span className="ml-2 normal-case tracking-normal opacity-70">
+            {dayLabel ? `— ${dayLabel}` : i18n("tapToPreview")}
+          </span>
+        </div>
+        {canadian && (
+          <a className="radar-link" target="_blank" rel="noopener noreferrer"
+            href={lang === "fr" ? "https://meteo.gc.ca/index_f.html?layers=radar" : "https://weather.gc.ca/index_e.html?layers=radar"}>
+            {i18n("radar")} <span aria-hidden="true">↗</span>
+          </a>
+        )}
       </div>
       <div ref={chartRef} className="glass chart-shell overflow-x-auto no-scrollbar">
         <TempChart
@@ -1375,6 +1442,8 @@ function DailyDetail({ data, units, idx }) {
   const sunrise = (daily.sunrise || [])[idx];
   const sunset  = (daily.sunset  || [])[idx];
   const windUnit = units === "imperial" ? "mph" : "km/h";
+  const snow = fmtSnow(daily.snowfall_sum?.[idx], units, t.lang);
+  const ice = freezingForecast(data, idx, t.lang);
   const allergy = allergySummary(data.allergies, daily.time[idx], t.lang);
 
   // Daylight length, derived from sunrise/sunset
@@ -1404,6 +1473,12 @@ function DailyDetail({ data, units, idx }) {
           </div>
         </div>
 
+        {(snow || ice) && (
+          <div className="winter-row">
+            {snow && <span><Icon name="snow" className="w-5 h-5" color="#a5f3fc" />{t("snowTotal")} <strong>{snow}</strong></span>}
+            {ice && <span><Icon name="sleet" className="w-5 h-5" color="#fcd583" />{ice[0]} <strong>{ice[1]}</strong></span>}
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {allergy && (
             <DetailRow
@@ -1423,7 +1498,7 @@ function DailyDetail({ data, units, idx }) {
             icon="drop"
             label={t("precipitation")}
             value={pop != null ? `${pop}%` : "—"}
-            sub={precip != null ? `${fmtPrecip(precip, units)} ${t("expected")}` : null}
+            sub={precip != null ? `${fmtPrecip(precip, units)} ${t(snow ? "waterEquivalent" : "expected")}` : null}
           />
           <DetailRow
             icon="wind"
@@ -1470,13 +1545,14 @@ function DailyList({ data, units, selectedIdx, onSelect }) {
   const highs = daily.time.map((d, i) => ({
     temp: convertTemp(daily.temperature_2m_max[i], units),
     label: fmtDay(d, i, t.lang),
+    condition: wxLabel(daily.weather_code[i], t.lang),
     icon: wxInfo(daily.weather_code[i]).icon,
     iconColor: weatherIconColor(daily.weather_code[i]),
     highlight: i === 0,
     sublabels: precipitationSublabels(
       (daily.precipitation_probability_max || [])[i],
-      (daily.precipitation_sum || [])[i],
-      units
+      daily.precipitation_sum?.[i],
+      units, fmtSnow(daily.snowfall_sum?.[i], units, t.lang)
     ),
     sublabelColor: "#7dd3fc",
   }));
@@ -1528,7 +1604,9 @@ function App() {
     return { name: "Longueuil, Quebec", country: "CA", lat: 45.5312, lon: -73.5183 };
   });
   const [data,  setData]        = useState(null);
-  const [alerts, setAlerts]     = useState([]);
+  const [alerts, setAlerts] = useState(null);
+  const [alertRetry, setAlertRetry] = useState(0);
+  const alertKey = place.country?.toUpperCase() === "CA" ? `${place.lat},${place.lon}` : null;
   const [loading, setLoading]   = useState(true);
   const [locating, setLocating] = useState(false);
   const [error, setError]       = useState(null);
@@ -1546,6 +1624,7 @@ function App() {
   const searchRequestRef = useRef(0);
   const searchAbortRef = useRef(null);
   const loadedLocationRef = useRef(null);
+  const loadedHourRef = useRef("");
   const [units, setUnits]       = useState(() => {
     try { return localStorage.getItem("cleanweather.units") || "metric"; }
     catch { return "metric"; }
@@ -1586,16 +1665,32 @@ function App() {
     if (locationChanged) {
       setData(null);
       setFetchedAt(null);
+      setSelectedHourIdx(null);
+      setSelectedDayIdx(0);
     }
     setLoading(true);
     setForecastError(null);
-    setSelectedHourIdx(null);
-    setSelectedDayIdx(0);
-    fetchWeatherBundle(place.lat, place.lon, controller.signal)
+    // Pollen is optional. Let the forecast render as soon as it arrives.
+    let pollen = null;
+    let forecastReady = false;
+    fetchAllergies(place.lat, place.lon, controller.signal)
+      .then(result => {
+        if (cancelled) return;
+        pollen = result;
+        if (forecastReady && result) setData(prev => ({ ...prev, allergies: result }));
+      })
+      .catch(() => {}); // Not available in every region
+    fetchForecast(place.lat, place.lon, controller.signal)
       .then(d => {
         if (!cancelled) {
+          // Retain previews across refreshes unless the chart has shifted.
+          const hour = d.current.time.slice(0, 13);
+          if (loadedHourRef.current !== hour) setSelectedHourIdx(null);
+          if (loadedHourRef.current.slice(0, 10) !== hour.slice(0, 10)) setSelectedDayIdx(0);
+          loadedHourRef.current = hour;
           loadedLocationRef.current = locationKey;
-          setData(d);
+          forecastReady = true;
+          setData({ ...d, allergies: pollen });
           setFetchedAt(new Date());
         }
       })
@@ -1631,24 +1726,24 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    if ((place.country || "").toUpperCase() !== "CA") {
-      setAlerts([]);
-      return () => {
-        cancelled = true;
-        controller.abort();
-      };
+    if (!alertKey) {
+      setAlerts(null);
+      return;
     }
-    setAlerts([]);
     fetchCanadianAlerts(place.lat, place.lon, controller.signal)
-      .then(items => { if (!cancelled) setAlerts(items); })
+      .then(items => {
+        if (!cancelled) setAlerts({ key: alertKey, items, failed: false });
+      })
       .catch(error => {
-        if (!cancelled && error.name !== "AbortError") setAlerts([]);
+        if (!cancelled && error.name !== "AbortError") {
+          setAlerts(previous => failedAlertUpdate(previous, alertKey));
+        }
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [place.lat, place.lon, place.country, refreshKey]);
+  }, [place.lat, place.lon, alertKey, refreshKey, alertRetry]);
 
   // Absolute start index for the hourly strip — "now" for today, midnight for future days.
   const stripStartIdx = useMemo(() => {
@@ -1838,7 +1933,10 @@ function App() {
           </div>
         )}
 
-        <AlertBanner alerts={alerts} />
+        <AlertBanner
+          state={alerts?.key === alertKey ? alerts : null}
+          onRetry={() => setAlertRetry(n => n + 1)}
+        />
 
         {loading && !data ? (
           <div className="flex items-center justify-center py-24 opacity-80">
@@ -1861,7 +1959,9 @@ function App() {
                   data={data}
                   units={units}
                   selectedIdx={selectedHourIdx}
-                  onSelect={(i) => setSelectedHourIdx(prev => prev === i ? null : i)}
+                  startIdx={stripStartIdx}
+                  canadian={!!alertKey}
+                  onSelect={(i) => setSelectedHourIdx(prev => nextHourSelection(selectedDayIdx, prev, i))}
                   selectedDayIdx={selectedDayIdx}
                 />
                 <DailyList

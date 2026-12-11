@@ -5,18 +5,19 @@ A minimalist weather app inspired by Mercury Weather. Real forecasts powered by 
 ## Features
 
 - **Current conditions** with a large temperature, condition icon, and dynamic gradient background that adapts to temperature, weather group, and time of day.
-- **24-hour line chart** — tap any hour to preview the forecast for that time. The hero section, stats, and gradient all update.
+- **24-hour line chart** with keyboard and touch support. Choose an hour for a preview or select Now for current conditions. The hero section, stats, and gradient all update.
 - **8-day line chart** with separate lines for highs and lows. Tap any day to open a detail panel below with feels-like, precipitation amount and chance, wind speed/gusts/direction, max UV, and sunrise/sunset times.
+- **Winter forecasts** with snowfall in centimetres or inches, daily water equivalent and the next forecast hour of freezing rain or drizzle on the selected day.
 - **Stat grid** showing feels like, humidity, wind, and UV index.
 - **City search and geolocation** via Open-Meteo's geocoding API.
-- **Official Canadian weather alerts** from Environment and Climate Change Canada, including warnings, watches, advisories, impact level, and alert details.
+- **Official Canadian weather alerts** from Environment and Climate Change Canada, including warnings, watches, advisories, impact level, and alert details. A failed alert check shows a retry button and keeps earlier unexpired alerts for the same location. Canadian locations also have a link to the national radar map.
 - **°C / °F toggle** with the choice persisted across reloads.
 
 ## Tech
 
-- React 18 (loaded from a CDN, no build step)
+- React 18 (CDN)
 - Tailwind CSS (CDN)
-- Babel Standalone for in-browser JSX transpilation
+- Precompiled JavaScript for GitHub Pages
 - SVG charts and icons (no chart library)
 - [Open-Meteo](https://open-meteo.com/) — free weather API, no key required
 - [ECCC GeoMet](https://api.weather.gc.ca/) — official Canadian weather alerts, no key required
@@ -25,16 +26,24 @@ A minimalist weather app inspired by Mercury Weather. Real forecasts powered by 
 
 ```
 clean-weather/
-├── index.html     # Entry point: loads React/Tailwind/Babel and the app
+├── index.html     # Loads React, Tailwind and the app
 ├── styles.css     # Global styles and custom utility classes
 ├── app.jsx        # The full React app: components, API helpers, charts
+├── app.js         # Generated browser script
+├── tests/         # Node regression tests
 ├── README.md
 └── LICENSE
 ```
 
 ## Running it locally
 
-Because the app loads `app.jsx` via a `<script src>` tag and Babel transpiles it in the browser, you need to serve the files over HTTP (browsers block local file fetches over `file://`).
+The checked-in app.js is ready to serve. To edit the app, change app.jsx, regenerate app.js and commit both files. The following commands use Node.js 20 or newer.
+
+```bash
+npm install --no-save --package-lock=false @babel/core@7 @babel/cli@7 @babel/plugin-transform-react-jsx@7
+npx babel app.jsx --plugins @babel/plugin-transform-react-jsx --out-file app.js
+node --test tests/*.test.cjs
+```
 
 Pick whichever you have handy:
 
