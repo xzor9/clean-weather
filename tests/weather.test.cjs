@@ -85,3 +85,48 @@ test("a malformed alert response is distinct from a successful empty result", as
   app.fetch = async () => ({ ok: true, json: () => ({ features: [] }) });
   assert.equal((await app.fetchCanadianAlerts(45, -73)).length, 0);
 });
+
+const radarScript = readFileSync(require.resolve("../radar.html"), "utf8").match(/<script>([\s\S]+?)<\/script>/)[1];
+const home = { country: "CA", lat: 45.5312, lon: -73.5183 };
+function openRadar(place, lang, locate) {
+  const link = app.radarLink(place, lang);
+  const fallback = {};
+  const destinations = [];
+  vm.runInNewContext(radarScript, {
+    URLSearchParams,
+    location: { hash: new URL(link, "https://example.com/clean-weather/").hash,
+      replace: url => destinations.push(new URL(url)) },
+    document: { documentElement: {}, getElementById: id => id === "fallback" ? fallback : {} },
+    navigator: { geolocation: locate && { getCurrentPosition: locate } },
+  });
+  assert.equal(destinations.length, 1);
+  return destinations[0];
+}
+
+test("radar uses a recent device position and shares only rounded coordinates", () => {
+  const map = openRadar(home, "en", success => success({
+    coords: { latitude: 46.813878, longitude: -71.207981 },
+  }));
+  assert.equal(map.origin, "https://weather.gc.ca");
+  assert.equal(map.searchParams.get("center"), "46.81,-71.21");
+  assert.equal(map.searchParams.get("layers"), "radar");
+  assert.equal(map.searchParams.get("zoom"), "8");
+  assert.ok(!app.radarLink(home, "en").includes("45.5312"));
+});
+
+test("denied, unavailable or timed-out location opens the French map at the forecast", () => {
+  for (const locate of [undefined, (_, error) => error({ code: 1 }),
+    (_, error) => error({ code: 3 }), () => { throw new Error("unavailable"); }]) {
+    const map = openRadar({ ...home, source: "device" }, "fr", locate);
+    assert.equal(map.origin + map.pathname, "https://meteo.gc.ca/index_f.html");
+    assert.equal(map.searchParams.get("center"), "45.53,-73.52");
+  }
+});
+
+test("searched cities bypass GPS and the Canadian radar is hidden abroad", () => {
+  let requested = false;
+  const map = openRadar({ ...home, source: "search" }, "en", () => { requested = true; });
+  assert.equal(requested, false);
+  assert.equal(map.searchParams.get("center"), "45.53,-73.52");
+  assert.equal(app.radarLink({ ...home, country: "US" }, "en"), null);
+});

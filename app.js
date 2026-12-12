@@ -1624,6 +1624,18 @@ function hourlyPoints({
     };
   });
 }
+
+// Open the tab from the original tap so a location prompt cannot trigger popup blocking.
+function radarLink(place, lang) {
+  if (place.country?.toUpperCase() !== "CA" && !(place.source === "device" && !place.country)) return null;
+  const params = new URLSearchParams({
+    lang,
+    lat: place.lat.toFixed(2),
+    lon: place.lon.toFixed(2),
+    mode: place.source === "search" ? "city" : "device"
+  });
+  return `radar.html#${params}`;
+}
 function HourlyStrip({
   data,
   units,
@@ -1631,7 +1643,7 @@ function HourlyStrip({
   onSelect,
   selectedDayIdx,
   startIdx,
-  canadian
+  radarUrl
 }) {
   const i18n = useT();
   const lang = i18n.lang;
@@ -1668,11 +1680,11 @@ function HourlyStrip({
     className: "section-title"
   }, i18n("hourlyForecast"), /*#__PURE__*/React.createElement("span", {
     className: "ml-2 normal-case tracking-normal opacity-70"
-  }, dayLabel ? `— ${dayLabel}` : i18n("tapToPreview"))), canadian && /*#__PURE__*/React.createElement("a", {
+  }, dayLabel ? `— ${dayLabel}` : i18n("tapToPreview"))), radarUrl && /*#__PURE__*/React.createElement("a", {
     className: "radar-link",
     target: "_blank",
     rel: "noopener noreferrer",
-    href: lang === "fr" ? "https://meteo.gc.ca/index_f.html?layers=radar" : "https://weather.gc.ca/index_e.html?layers=radar"
+    href: radarUrl
   }, i18n("radar"), /*#__PURE__*/React.createElement("svg", {
     "aria-hidden": "true",
     viewBox: "0 0 16 16",
@@ -2163,6 +2175,7 @@ function App() {
     handleClearSearch();
     setPlace({
       name: result.name + (result.admin1 ? `, ${result.admin1}` : ""),
+      source: "search",
       country: result.country_code,
       lat: result.latitude,
       lon: result.longitude
@@ -2181,11 +2194,13 @@ function App() {
     setLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(async pos => {
+      if (locateRequestRef.current !== requestId) return;
       const {
         latitude,
         longitude
       } = pos.coords;
       setPlace({
+        source: "device",
         name: tr_("currentLocation"),
         country: "",
         lat: latitude,
@@ -2286,7 +2301,7 @@ function App() {
     units: units,
     selectedIdx: selectedHourIdx,
     startIdx: stripStartIdx,
-    canadian: !!alertKey,
+    radarUrl: radarLink(place, lang),
     onSelect: i => setSelectedHourIdx(prev => nextHourSelection(selectedDayIdx, prev, i)),
     selectedDayIdx: selectedDayIdx
   }), /*#__PURE__*/React.createElement(DailyList, {

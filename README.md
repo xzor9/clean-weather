@@ -10,7 +10,7 @@ A minimalist weather app inspired by Mercury Weather. Real forecasts powered by 
 - **Winter forecasts** with snowfall in centimetres or inches, daily water equivalent and the next forecast hour of freezing rain or drizzle on the selected day.
 - **Stat grid** showing feels like, humidity, wind, and UV index.
 - **City search and geolocation** via Open-Meteo's geocoding API.
-- **Official Canadian weather alerts** from Environment and Climate Change Canada, including warnings, watches, advisories, impact level, and alert details. A failed alert check shows a retry button and keeps earlier unexpired alerts for the same location. Canadian locations also have a link to the national radar map.
+- **Official Canadian weather alerts** from Environment and Climate Change Canada, including warnings, watches, advisories, impact level, and alert details. A failed alert check shows a retry button and keeps earlier unexpired alerts for the same location. For Canadian forecasts, Radar opens the Environment Canada map in a new tab. It uses a searched city directly. Otherwise it requests the device location on tap and falls back to the displayed forecast if unavailable. Coordinates are rounded to two decimal places for the map.
 - **°C / °F toggle** with the choice persisted across reloads.
 
 ## Tech
@@ -27,6 +27,7 @@ A minimalist weather app inspired by Mercury Weather. Real forecasts powered by 
 ```
 clean-weather/
 ├── index.html     # Loads React, Tailwind and the app
+├── radar.html     # Location-aware redirect to the Canadian radar map
 ├── styles.css     # Global styles and custom utility classes
 ├── app.jsx        # The full React app: components, API helpers, charts
 ├── app.js         # Generated browser script

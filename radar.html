@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Radar · Clean Weather</title>
+  <style>
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #101e42; color: white; font: 1rem system-ui, sans-serif; text-align: center; }
+    main { padding: 1.5rem; }
+    a { display: inline-block; padding: .8rem; color: #b9e7ff; }
+  </style>
+</head>
+<body>
+  <main>
+    <p role="status" id="status">Opening radar…</p>
+    <a id="fallback" href="https://weather.gc.ca/index_e.html?layers=radar">Use forecast location</a>
+  </main>
+  <script>
+    // The fragment stays in the browser. Only rounded coordinates go to the map.
+    const params = new URLSearchParams(location.hash.slice(1));
+    const french = params.get("lang") === "fr";
+    document.documentElement.lang = french ? "fr" : "en";
+    const base = french ? "https://meteo.gc.ca/index_f.html" : "https://weather.gc.ca/index_e.html";
+    function radarUrl(lat, lon) {
+      const query = new URLSearchParams({ layers: "radar" });
+      if (Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180) {
+        query.set("center", `${lat.toFixed(2)},${lon.toFixed(2)}`);
+        query.set("zoom", "8");
+      }
+      return `${base}?${query}`;
+    }
+
+    const fallback = document.getElementById("fallback");
+    fallback.href = radarUrl(parseFloat(params.get("lat")), parseFloat(params.get("lon")));
+    if (french) fallback.textContent = "Utiliser le lieu des prévisions";
+    const useForecast = () => location.replace(fallback.href);
+    if (params.get("mode") === "device" && navigator.geolocation) {
+      document.getElementById("status").textContent = french
+        ? "Localisation en cours…" : "Finding your location…";
+      try {
+        navigator.geolocation.getCurrentPosition(
+          ({ coords }) => location.replace(radarUrl(coords.latitude, coords.longitude)),
+          useForecast,
+          { timeout: 5000, maximumAge: 60000 }
+        );
+      } catch {
+        useForecast();
+      }
+    } else {
+      useForecast();
+    }
+  </script>
+</body>
+</html>

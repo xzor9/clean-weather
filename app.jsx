@@ -1351,7 +1351,19 @@ function hourlyPoints({ hourly, current }, startIdx, isToday, units, lang) {
   });
 }
 
-function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx, startIdx, canadian }) {
+// Open the tab from the original tap so a location prompt cannot trigger popup blocking.
+function radarLink(place, lang) {
+  if (place.country?.toUpperCase() !== "CA" && !(place.source === "device" && !place.country)) return null;
+  const params = new URLSearchParams({
+    lang,
+    lat: place.lat.toFixed(2),
+    lon: place.lon.toFixed(2),
+    mode: place.source === "search" ? "city" : "device",
+  });
+  return `radar.html#${params}`;
+}
+
+function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx, startIdx, radarUrl }) {
   const i18n = useT();
   const lang = i18n.lang;
   const sectionRef = useRef(null);
@@ -1385,9 +1397,9 @@ function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx, start
             {dayLabel ? `— ${dayLabel}` : i18n("tapToPreview")}
           </span>
         </div>
-        {canadian && (
+        {radarUrl && (
           <a className="radar-link" target="_blank" rel="noopener noreferrer"
-            href={lang === "fr" ? "https://meteo.gc.ca/index_f.html?layers=radar" : "https://weather.gc.ca/index_e.html?layers=radar"}>
+            href={radarUrl}>
             {i18n("radar")}
             <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none"
               stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1838,6 +1850,7 @@ function App() {
     handleClearSearch();
     setPlace({
       name: result.name + (result.admin1 ? `, ${result.admin1}` : ""),
+      source: "search",
       country: result.country_code,
       lat: result.latitude,
       lon: result.longitude,
@@ -1854,8 +1867,9 @@ function App() {
     setLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(async (pos) => {
+      if (locateRequestRef.current !== requestId) return;
       const { latitude, longitude } = pos.coords;
-      setPlace({ name: tr_("currentLocation"), country: "", lat: latitude, lon: longitude });
+      setPlace({ source: "device", name: tr_("currentLocation"), country: "", lat: latitude, lon: longitude });
       try {
         const geo = await reverseGeocode(latitude, longitude, lang, controller.signal);
         if (geo && locateRequestRef.current === requestId) {
@@ -1965,7 +1979,7 @@ function App() {
                   units={units}
                   selectedIdx={selectedHourIdx}
                   startIdx={stripStartIdx}
-                  canadian={!!alertKey}
+                  radarUrl={radarLink(place, lang)}
                   onSelect={(i) => setSelectedHourIdx(prev => nextHourSelection(selectedDayIdx, prev, i))}
                   selectedDayIdx={selectedDayIdx}
                 />
