@@ -1,0 +1,27 @@
+{
+  "name": "Clean Weather",
+  "short_name": "Clean Weather",
+  "start_url": "./",
+  "scope": "./",
+  "theme_color": "#153993",
+  "background_color": "#153993",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "android-chrome-192x192.png?v=sky2",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "android-chrome-512x512.png?v=sky2",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "maskable-512.png?v=sky2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
