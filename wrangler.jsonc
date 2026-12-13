@@ -1,0 +1,14 @@
+// Cloudflare Workers Builds (npx wrangler deploy): static site, no Worker code.
+// Same setup as RamenLog. GitHub Pages ignores this file.
+{
+  "$schema": "https://workers.cloudflare.com/wrangler-config-schema.json",
+  "name": "clean-weather",
+  "compatibility_date": "2026-12-12",
+  "assets": {
+    "directory": ".",
+    // Unknown paths (and hidden repo files) answer with the default 404 response.
+    "not_found_handling": "none"
+  },
+  // Lets Workers Builds create branch previews (npx wrangler preview) on pull requests.
+  "previews": {}
+}
