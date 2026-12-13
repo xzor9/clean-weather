@@ -1,0 +1,14 @@
+# Files in the repo root that must NOT be published by Cloudflare.
+.assetsignore
+wrangler.jsonc
+.git
+.github
+.gitignore
+.gitattributes
+.wrangler
+node_modules
+README.md
+LICENSE
+package.json
+package-lock.json
+tests
