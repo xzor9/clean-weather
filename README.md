@@ -7,7 +7,7 @@ A minimalist weather app inspired by Mercury Weather. Real forecasts powered by 
 - **Current conditions** with a large temperature, condition icon, and dynamic gradient background that adapts to temperature, weather group, and time of day.
 - **24-hour line chart** with keyboard and touch support. Choose an hour for a preview or select Now for current conditions. The hero section, stats, and gradient all update.
 - **8-day line chart** with separate lines for highs and lows. Tap any day to open a detail panel below with feels-like, precipitation amount and chance, wind speed/gusts/direction, max UV, and sunrise/sunset times.
-- **Winter forecasts** with snowfall in centimetres or inches, daily water equivalent and the next forecast hour of freezing rain or drizzle on the selected day.
+- **Winter forecasts** with snowfall in centimetres or inches (for today, only what is still to come), daily water equivalent and the next forecast hour of freezing rain or drizzle on the selected day.
 - **Stat grid** showing feels like, humidity, wind, and UV index.
 - **City search and geolocation** via Open-Meteo's geocoding API.
 - **Official Canadian weather alerts** from Environment and Climate Change Canada, including warnings, watches, advisories, impact level, and alert details. Alerts are also checked when the country of your location cannot be determined. A failed alert check shows a retry button and keeps earlier unexpired alerts for the same location. For Canadian forecasts, Radar opens the Environment Canada map in a new tab. It uses a searched city directly. Otherwise it requests the device location on tap and falls back to the displayed forecast if unavailable. Coordinates are rounded to two decimal places for the map.

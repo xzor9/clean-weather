@@ -185,3 +185,29 @@ test("the page loads only its own scripts and styles, and they all exist", () =>
     assert.ok(readFileSync(require.resolve(`../${path}`)).length, path);
   }
 });
+
+test("today shows only the snow, rain and conditions still ahead", () => {
+  const data = {
+    current: { time: "2026-12-25T20:45", weather_code: 3 },
+    hourly: {
+      time: ["2026-12-25T02:00", "2026-12-25T20:00", "2026-12-25T21:00", "2026-12-26T00:00", "2026-12-26T01:00"],
+      snowfall: [7.35, 0.5, 0.2, 0.3, 4],
+      precipitation: [12, 1, 0.3, 0.4, 5],
+      precipitation_probability: [100, 90, 20, 40, 80],
+      weather_code: [75, 73, 71, 3, 75],
+    },
+    daily: {
+      time: ["2026-12-25", "2026-12-26"],
+      weather_code: [75, 75], snowfall_sum: [8.05, 4], precipitation_sum: [13.3, 5],
+      precipitation_probability_max: [100, 80], temperature_2m_max: [3, 4],
+    },
+  };
+  const { daily } = app.restOfToday(data);
+  assert.ok(Math.abs(daily.snowfall_sum[0] - 0.5) < 1e-9);
+  assert.ok(Math.abs(daily.precipitation_sum[0] - 0.7) < 1e-9);
+  assert.equal(daily.precipitation_probability_max[0], 40);
+  assert.equal(daily.weather_code[0], 71);
+  assert.equal(daily.snowfall_sum[1], 4);
+  assert.equal(daily.temperature_2m_max[0], 3);
+  assert.equal(data.daily.snowfall_sum[0], 8.05);
+});

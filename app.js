@@ -269,6 +269,7 @@ const STRINGS = {
     alertsUnavailable: "Canadian alerts unavailable.",
     alertsStale: "Couldn’t refresh Canadian alerts. Showing earlier alerts.",
     snowTotal: "Snowfall",
+    snowAhead: "Snow still to come",
     waterEquivalent: "water equivalent",
     radar: "Weather radar",
     issuedByEccc: "Environment and Climate Change Canada",
@@ -330,6 +331,7 @@ const STRINGS = {
     alertsUnavailable: "Alertes canadiennes indisponibles.",
     alertsStale: "Mise à jour impossible. Les alertes affichées datent du dernier relevé.",
     snowTotal: "Neige prévue",
+    snowAhead: "Neige encore à venir",
     waterEquivalent: "en équivalent d’eau",
     radar: "Radar météo",
     issuedByEccc: "Environnement et Changement climatique Canada",
@@ -926,6 +928,37 @@ function freezingForecast({
   }
   const i = hourly.time.findIndex((time, i) => time.startsWith(day) && time > current.time && freezing(hourly.weather_code[i]));
   return i < 0 ? null : [wxLabel(hourly.weather_code[i], lang), fmtHour(hourly.time[i], lang)];
+}
+
+// The API's daily values cover midnight to midnight. For today, replace the
+// amounts, chance and conditions with what is still ahead, so that snow which
+// already fell (or was only modelled overnight) is not shown as coming.
+function restOfToday(data) {
+  const {
+    current,
+    daily,
+    hourly
+  } = data;
+  const midnight = `${daily.time[1]}T00:00`;
+  // Hourly values cover the hour ending at their timestamp.
+  const ahead = hourly.time.flatMap((time, i) => time > current.time && (time.startsWith(daily.time[0]) || time === midnight) ? [i] : []);
+  const values = key => ahead.map(i => hourly[key]?.[i]).filter(Number.isFinite);
+  const sum = list => list.reduce((total, value) => total + value, 0);
+  const chances = values("precipitation_probability");
+  const today = {
+    weather_code: Math.max(current.weather_code, ...values("weather_code")),
+    snowfall_sum: sum(values("snowfall")),
+    precipitation_sum: sum(values("precipitation")),
+    precipitation_probability_max: chances.length ? Math.max(...chances) : null
+  };
+  const replaced = Object.entries(today).map(([key, value]) => [key, [value, ...(daily[key] || []).slice(1)]]);
+  return {
+    ...data,
+    daily: {
+      ...daily,
+      ...Object.fromEntries(replaced)
+    }
+  };
 }
 function precipitationSublabels(probability, mm, units, snow, lang) {
   if (snow) {
@@ -1890,7 +1923,7 @@ function DailyDetail({
     name: "snow",
     className: "w-5 h-5",
     color: "#a5f3fc"
-  }), t("snowTotal"), " ", /*#__PURE__*/React.createElement("strong", null, snow)), ice && /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement(Icon, {
+  }), t(idx === 0 ? "snowAhead" : "snowTotal"), " ", /*#__PURE__*/React.createElement("strong", null, snow)), ice && /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement(Icon, {
     name: "sleet",
     className: "w-5 h-5",
     color: "#fcd583"
@@ -2204,6 +2237,9 @@ function App() {
     };
   }, [data, selectedHourIdx, stripStartIdx]);
 
+  // The 8-day chart and its detail panel describe only the rest of today.
+  const outlook = useMemo(() => data && restOfToday(data), [data]);
+
   // View-data swaps the current section's source.
   const viewData = useMemo(() => {
     if (!data) return null;
@@ -2391,7 +2427,7 @@ function App() {
     onSelect: i => setSelectedHourIdx(prev => nextHourSelection(selectedDayIdx, prev, i)),
     selectedDayIdx: selectedDayIdx
   }), /*#__PURE__*/React.createElement(DailyList, {
-    data: data,
+    data: outlook,
     units: units,
     selectedIdx: selectedDayIdx,
     onSelect: i => {
