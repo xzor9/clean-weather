@@ -60,9 +60,10 @@ async function reverseGeocode(lat, lon, lang, signal) {
     errorMessage: "Reverse geocoding failed",
   });
   const a = j.address || {};
-  const name = a.city || a.town || a.village || a.county || null;
+  const name = a.city || a.town || a.village || a.municipality || a.hamlet || a.county || null;
   const country = a.country_code?.toUpperCase() || "";
-  return name ? { name, country } : null;
+  // The country drives alerts, so keep it even when no place name is found.
+  return name || country ? { name, country } : null;
 }
 
 async function fetchForecast(lat, lon, signal) {
@@ -120,6 +121,13 @@ async function fetchCanadianAlerts(lat, lon, signal) {
     if (!unique.has(key)) unique.set(key, feature);
   }
   return [...unique.values()];
+}
+
+// An unknown country may be Canada, so check it too. Outside Canada the
+// alert service simply returns nothing.
+function alertKeyFor(place) {
+  const country = place.country?.toUpperCase();
+  return !country || country === "CA" ? `${place.lat},${place.lon}` : null;
 }
 
 // A failed update must never turn into an apparent all-clear.
@@ -232,6 +240,9 @@ const STRINGS = {
     updatingForecast: "Updating forecast…",
     noMatches: (q) => `No matches for "${q}"`,
     geolocationUnavailable: "Geolocation not available",
+    locationDenied: "Location access is turned off for this site.",
+    locationFailed: "Unable to find your location.",
+    locationTimeout: "Finding your location took too long.",
     currentLocation: "Current location",
     officialAlerts: "Official weather alerts",
     alertsUnavailable: "Canadian alerts unavailable.",
@@ -241,7 +252,10 @@ const STRINGS = {
     radar: "Weather radar",
     issuedByEccc: "Environment and Climate Change Canada",
     alertUntil: "Until",
-    dataCredit: "Data by Open-Meteo · Pollen by CAMS · Refreshed",
+    dataCredit: "Data by Open-Meteo",
+    pollenCredit: "Pollen by CAMS",
+    placeCredit: "Place name © OpenStreetMap contributors",
+    refreshed: "Refreshed",
   },
   fr: {
     tempUnits: "Unités de température",
@@ -287,6 +301,9 @@ const STRINGS = {
     updatingForecast: "Mise à jour des prévisions…",
     noMatches: (q) => `Aucun résultat pour « ${q} »`,
     geolocationUnavailable: "Géolocalisation non disponible",
+    locationDenied: "L’accès à la position est désactivé pour ce site.",
+    locationFailed: "Impossible de trouver votre position.",
+    locationTimeout: "La recherche de votre position a pris trop de temps.",
     currentLocation: "Position actuelle",
     officialAlerts: "Alertes météo officielles",
     alertsUnavailable: "Alertes canadiennes indisponibles.",
@@ -296,7 +313,10 @@ const STRINGS = {
     radar: "Radar météo",
     issuedByEccc: "Environnement et Changement climatique Canada",
     alertUntil: "Jusqu'au",
-    dataCredit: "Données par Open-Meteo · Pollen par CAMS · Actualisé",
+    dataCredit: "Données par Open-Meteo",
+    pollenCredit: "Pollen par CAMS",
+    placeCredit: "Nom du lieu © les contributeurs d’OpenStreetMap",
+    refreshed: "Actualisé",
   },
 };
 
@@ -390,6 +410,12 @@ const WX_LABEL_FR = {
 function wxLabel(code, lang) {
   const info = wxInfo(code);
   return lang === "fr" ? (WX_LABEL_FR[info.label] || info.label) : info.label;
+}
+
+// GeolocationPositionError code → string key. The browser's own message is
+// English and technical.
+function locationErrorKey(code) {
+  return code === 1 ? "locationDenied" : code === 3 ? "locationTimeout" : "locationFailed";
 }
 
 // UV index → descriptive level, localized.
@@ -722,6 +748,11 @@ function allergyLevel(value, lang) {
   return { label: fr ? "Très élevé" : "Very High", sub: `${Math.round(value)} grains/m³`, value: fr ? "Très" : "Very" };
 }
 
+// The pollen service answers with empty series outside its coverage (Europe).
+function hasPollenData(allergies) {
+  return POLLEN_TYPES.some(type => allergies?.hourly?.[type.key]?.some(Number.isFinite));
+}
+
 function allergySummary(allergies, day, lang) {
   const hourly = allergies?.hourly;
   if (!hourly?.time?.length || !day) {
@@ -931,7 +962,15 @@ function TopBar({
 
 const ALERT_RANK = { red: 3, orange: 2, yellow: 1 };
 
-function AlertBanner({ state, onRetry }) {
+// Without a forecast time zone this falls back to the device's, still labelled.
+function fmtAlertEnd(value, lang, timeZone) {
+  return new Date(value).toLocaleString(localeFor(lang), {
+    weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone,
+  });
+}
+
+function AlertBanner({ state, onRetry, timeZone }) {
   const t = useT();
   if (!state) return null;
   const alerts = activeAlerts(state.items, Date.now());
@@ -984,7 +1023,7 @@ function AlertBanner({ state, onRetry }) {
               {body && <p className="whitespace-pre-line leading-relaxed">{body}</p>}
               {expires && (
                 <p className="text-xs mt-3 opacity-75">
-                  {t("alertUntil")} {new Date(expires).toLocaleString(localeFor(t.lang))}
+                  {t("alertUntil")} {fmtAlertEnd(expires, t.lang, timeZone)}
                 </p>
               )}
             </div>
@@ -1323,6 +1362,30 @@ function TempChart({ points, units, secondary = null, height = 170, colWidth = 6
   );
 }
 
+// How far a wheel event should move a horizontal strip; 0 leaves it to the page.
+function wheelScrollDelta({ deltaX, deltaY, deltaMode, ctrlKey }, { scrollLeft, scrollWidth, clientWidth }) {
+  // Keep pinch-zoom and native horizontal gestures.
+  if (ctrlKey || Math.abs(deltaX) >= Math.abs(deltaY)) return 0;
+  const max = scrollWidth - clientWidth;
+  if (deltaY < 0 ? scrollLeft <= 0 : scrollLeft >= max - 1) return 0;
+  return deltaMode === 1 ? deltaY * 16 : deltaY; // Firefox may report lines
+}
+
+function useWheelScroll(ref) {
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const onWheel = event => {
+      const delta = wheelScrollDelta(event, element);
+      if (!delta) return;
+      event.preventDefault();
+      element.scrollLeft += delta;
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, []);
+}
+
 function nextHourSelection(day, previous, index) {
   if (day === 0 && index === 0) return null;
   return previous === index ? null : index;
@@ -1368,6 +1431,7 @@ function HourlyStrip({ data, units, selectedIdx, onSelect, selectedDayIdx, start
   const lang = i18n.lang;
   const sectionRef = useRef(null);
   const chartRef = useRef(null);
+  useWheelScroll(chartRef);
 
   useEffect(() => {
     if (selectedDayIdx && sectionRef.current) {
@@ -1429,8 +1493,8 @@ function DetailRow({ icon, label, value, sub }) {
       <div className="opacity-80"><Icon name={icon} className="w-5 h-5" /></div>
       <div className="flex-1 min-w-0">
         <div className="text-[10px] uppercase tracking-wider opacity-70">{label}</div>
-        <div className="text-base num font-medium truncate">{value}</div>
-        {sub && <div className="text-[11px] opacity-70 num truncate">{sub}</div>}
+        <div className="text-base num font-medium break-words">{value}</div>
+        {sub && <div className="text-[11px] leading-snug opacity-70 num break-words">{sub}</div>}
       </div>
     </div>
   );
@@ -1496,7 +1560,7 @@ function DailyDetail({ data, units, idx }) {
             {ice && <span><Icon name="sleet" className="w-5 h-5" color="#fcd583" />{ice[0]} <strong>{ice[1]}</strong></span>}
           </div>
         )}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))] sm:grid-cols-3 gap-2">
           {allergy && (
             <DetailRow
               icon="allergy"
@@ -1554,6 +1618,8 @@ function DailyDetail({ data, units, idx }) {
 
 function DailyList({ data, units, selectedIdx, onSelect }) {
   const t = useT();
+  const chartRef = useRef(null);
+  useWheelScroll(chartRef);
   if (!data) return null;
   const { daily } = data;
 
@@ -1585,7 +1651,7 @@ function DailyList({ data, units, selectedIdx, onSelect }) {
         {t("eightDayForecast")}
         <span className="ml-2 normal-case tracking-normal opacity-60">{t("tapDayForDetails")}</span>
       </div>
-      <div className="glass chart-shell overflow-x-auto no-scrollbar">
+      <div ref={chartRef} className="glass chart-shell overflow-x-auto no-scrollbar">
         <TempChart
           points={highs}
           secondary={lows}
@@ -1623,11 +1689,11 @@ function App() {
   const [data,  setData]        = useState(null);
   const [alerts, setAlerts] = useState(null);
   const [alertRetry, setAlertRetry] = useState(0);
-  const alertKey = place.country?.toUpperCase() === "CA" ? `${place.lat},${place.lon}` : null;
+  const alertKey = alertKeyFor(place);
   const [loading, setLoading]   = useState(true);
   const [locating, setLocating] = useState(false);
-  const [error, setError]       = useState(null);
-  const [forecastError, setForecastError] = useState(null);
+  const [locationError, setLocationError] = useState(null); // a STRINGS key
+  const [forecastFailed, setForecastFailed] = useState(false);
   const [query, setQuery]       = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -1686,7 +1752,7 @@ function App() {
       setSelectedDayIdx(0);
     }
     setLoading(true);
-    setForecastError(null);
+    setForecastFailed(false);
     // Pollen is optional. Let the forecast render as soon as it arrives.
     let pollen = null;
     let forecastReady = false;
@@ -1707,12 +1773,13 @@ function App() {
           loadedHourRef.current = hour;
           loadedLocationRef.current = locationKey;
           forecastReady = true;
-          setData({ ...d, allergies: pollen });
+          // data is cleared on a location change, so prev is always this place.
+          setData(prev => ({ ...d, allergies: pollen ?? prev?.allergies ?? null }));
           setFetchedAt(new Date());
         }
       })
       .catch(e => {
-        if (!cancelled && e.name !== "AbortError") setForecastError(tr(lang, "forecastUnavailable"));
+        if (!cancelled && e.name !== "AbortError") setForecastFailed(true);
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => {
@@ -1847,6 +1914,7 @@ function App() {
     locateAbortRef.current?.abort();
     locateRequestRef.current += 1;
     setLocating(false);
+    setLocationError(null);
     handleClearSearch();
     setPlace({
       name: result.name + (result.admin1 ? `, ${result.admin1}` : ""),
@@ -1858,14 +1926,14 @@ function App() {
   };
 
   const handleLocate = () => {
-    if (!navigator.geolocation) { setError(tr_("geolocationUnavailable")); return; }
+    if (!navigator.geolocation) { setLocationError("geolocationUnavailable"); return; }
     locateAbortRef.current?.abort();
     const controller = new AbortController();
     locateAbortRef.current = controller;
     const requestId = locateRequestRef.current + 1;
     locateRequestRef.current = requestId;
     setLocating(true);
-    setError(null);
+    setLocationError(null);
     navigator.geolocation.getCurrentPosition(async (pos) => {
       if (locateRequestRef.current !== requestId) return;
       const { latitude, longitude } = pos.coords;
@@ -1875,7 +1943,7 @@ function App() {
         if (geo && locateRequestRef.current === requestId) {
           setPlace(prev => (
             prev.lat === latitude && prev.lon === longitude
-              ? { ...prev, name: geo.name, country: geo.country }
+              ? { ...prev, name: geo.name || prev.name, country: geo.country }
               : prev
           ));
         }
@@ -1885,7 +1953,7 @@ function App() {
       }
     }, (err) => {
       if (locateRequestRef.current === requestId) {
-        setError(err.message);
+        setLocationError(locationErrorKey(err.code));
         setLocating(false);
       }
     }, { timeout: 8000 });
@@ -1925,16 +1993,16 @@ function App() {
           searchResults={searchResults}
         />
 
-        {error && (
+        {locationError && (
           <div role="alert" className="mx-4 sm:mx-6 lg:mx-auto lg:max-w-6xl mt-2 glass rounded-xl px-4 py-2 text-sm">
-            {error}
+            {tr_(locationError)}
           </div>
         )}
 
-        {forecastError && (
+        {forecastFailed && (
           <div role="alert" className="mx-4 sm:mx-6 lg:mx-auto lg:max-w-6xl mt-2 glass rounded-xl px-4 py-3 text-sm flex items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div>{forecastError}</div>
+              <div>{tr_("forecastUnavailable")}</div>
               {data && fetchedAt && (
                 <div className="text-xs opacity-70 mt-0.5">
                   {tr_("showingDataFrom")} {fetchedAt.toLocaleTimeString(localeFor(lang))}
@@ -1955,6 +2023,7 @@ function App() {
         <AlertBanner
           state={alerts?.key === alertKey ? alerts : null}
           onRetry={() => setAlertRetry(n => n + 1)}
+          timeZone={data?.timezone}
         />
 
         {loading && !data ? (
@@ -1998,7 +2067,16 @@ function App() {
             </div>
 
             <div className="text-center text-[11px] opacity-60 px-5 mt-4">
-              {tr_("dataCredit")} {fetchedAt ? fetchedAt.toLocaleTimeString(localeFor(lang)) : "…"}
+              {tr_("dataCredit")}
+              {hasPollenData(data.allergies) && ` · ${tr_("pollenCredit")}`}
+              {" · "}{tr_("refreshed")} {fetchedAt ? fetchedAt.toLocaleTimeString(localeFor(lang)) : "…"}
+              {place.source === "device" && (
+                <div className="mt-1">
+                  <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">
+                    {tr_("placeCredit")}
+                  </a>
+                </div>
+              )}
             </div>
           </>
         ) : null}

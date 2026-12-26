@@ -130,3 +130,58 @@ test("searched cities bypass GPS and the Canadian radar is hidden abroad", () =>
   assert.equal(map.searchParams.get("center"), "45.53,-73.52");
   assert.equal(app.radarLink({ ...home, country: "US" }, "en"), null);
 });
+
+test("alerts are checked whenever the place could be in Canada", () => {
+  const at = country => app.alertKeyFor({ country, lat: 46.8, lon: -71.2 });
+  assert.equal(at("CA"), "46.8,-71.2");
+  assert.equal(at(""), "46.8,-71.2");
+  assert.equal(at(undefined), "46.8,-71.2");
+  assert.equal(at("US"), null);
+});
+
+test("the address lookup keeps the country when it has no place name", async () => {
+  const answer = async address => {
+    app.fetch = async () => ({ ok: true, json: () => ({ address }) });
+    const found = await app.reverseGeocode(46.8, -71.2, "en");
+    return found && [found.name, found.country];
+  };
+  assert.deepEqual(Array.from(await answer({ country_code: "ca" })), [null, "CA"]);
+  assert.deepEqual(Array.from(await answer({ municipality: "Cantley", county: "Outaouais", country_code: "ca" })), ["Cantley", "CA"]);
+  assert.equal(await answer({}), null);
+});
+
+test("location errors use app wording and alert end times name their zone", () => {
+  assert.equal(app.locationErrorKey(1), "locationDenied");
+  assert.equal(app.locationErrorKey(2), "locationFailed");
+  assert.equal(app.locationErrorKey(3), "locationTimeout");
+  const end = app.fmtAlertEnd("2026-12-12T02:00:00Z", "en", "America/Toronto");
+  assert.match(end, /Dec 11.*9:00.*EST/);
+});
+
+test("pollen is credited only when there are readings", () => {
+  assert.equal(app.hasPollenData(null), false);
+  assert.equal(app.hasPollenData({ hourly: { birch_pollen: [null] } }), false);
+  assert.equal(app.hasPollenData({ hourly: { birch_pollen: [null, 0] } }), true);
+});
+
+test("the wheel scrolls a chart until its end, then scrolls the page", () => {
+  const strip = { scrollLeft: 0, scrollWidth: 1000, clientWidth: 400 };
+  const wheel = (deltaY, extra, position) =>
+    app.wheelScrollDelta({ deltaX: 0, deltaY, deltaMode: 0, ...extra }, { ...strip, ...position });
+  assert.equal(wheel(100), 100);
+  assert.equal(wheel(3, { deltaMode: 1 }), 48);
+  assert.equal(wheel(-100), 0);
+  assert.equal(wheel(100, {}, { scrollLeft: 600 }), 0);
+  assert.equal(wheel(100, { ctrlKey: true }), 0);
+  assert.equal(wheel(10, { deltaX: 40 }), 0);
+});
+
+test("the page loads only its own scripts and styles, and they all exist", () => {
+  const html = readFileSync(require.resolve("../index.html"), "utf8");
+  const assets = [...html.matchAll(/<(?:script[^>]*src|link rel="stylesheet" href)="([^"?]+)/g)];
+  assert.equal(assets.length, 5);
+  for (const [, path] of assets) {
+    assert.ok(!path.startsWith("http"), path);
+    assert.ok(readFileSync(require.resolve(`../${path}`)).length, path);
+  }
+});

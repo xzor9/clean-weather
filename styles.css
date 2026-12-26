@@ -1,6 +1,6 @@
 /* ---------------------------------------------------------------------------
    Clean Weather — app styles
-   Tailwind handles most utilities at runtime via the CDN. This file holds
+   Utility classes come from the compiled tailwind.css. This file holds
    the global base styles and the small set of custom classes the app uses.
 --------------------------------------------------------------------------- */
 
@@ -111,12 +111,7 @@ button:disabled {
 
 .chart-shell {
   padding-block: 0.5rem;
-  scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
-}
-
-.chart-shell svg {
-  scroll-snap-align: start;
 }
 
 .stat-card {

@@ -12,3 +12,4 @@ LICENSE
 package.json
 package-lock.json
 tests
+tailwind.input.css
